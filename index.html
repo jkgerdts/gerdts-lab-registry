@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Registry">
+<meta name="theme-color" content="#0f766e">
+<title>Lab Registry · Gerdts Lab</title>
+<style>
+  :root {
+    --teal:#0f766e; --teal-d:#0b5a53; --bg:#f6f7f8; --card:#fff; --ink:#111;
+    --mute:#5b6572; --line:#e3e5e8; --bad:#b91c1c; --good:#15803d;
+    --tabh:56px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { position:sticky; top:0; z-index:20; background:var(--teal); color:#fff;
+    padding:calc(env(safe-area-inset-top) + 12px) 16px 12px; }
+  header h1 { margin:0; font-size:18px; font-weight:600; letter-spacing:.2px; }
+  header .who { font-size:12px; opacity:.92; margin-top:3px; min-height:14px; }
+  header .who a { color:#fff; text-decoration:underline; }
+  main { padding:14px 16px; max-width:720px; margin:0 auto;
+    padding-bottom:calc(env(safe-area-inset-bottom) + var(--tabh) + 24px); }
+  input, button, select { font:inherit; }
+  .field { width:100%; padding:14px; border:1px solid var(--line); border-radius:12px;
+    background:#fff; margin:0 0 12px; -webkit-appearance:none; }
+  .field:focus { outline:none; border-color:var(--teal); box-shadow:0 0 0 2px #0f766e33; }
+  .btn { width:100%; padding:15px; border:0; border-radius:12px; background:var(--teal);
+    color:#fff; font-weight:600; }
+  .btn:active { opacity:.85; } .btn[disabled] { opacity:.6; }
+  .muted { color:var(--mute); } .err { color:var(--bad); }
+  .hint { color:var(--mute); text-align:center; padding:28px 8px; }
+  .count { color:var(--mute); font-size:13px; margin:0 2px 10px; }
+
+  /* entity chips */
+  .chips { display:flex; gap:8px; overflow-x:auto; padding:2px 0 10px; margin:0 -2px;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chip { flex:0 0 auto; padding:8px 14px; border:1px solid var(--line); border-radius:999px;
+    background:#fff; color:var(--ink); font-size:14px; font-weight:500; white-space:nowrap; }
+  .chip.on { background:var(--teal); border-color:var(--teal); color:#fff; }
+
+  /* offset tracks the header, whose height grows by the safe-area inset on
+     notched / home-screen-standalone installs (else the chips hide behind it). */
+  .searchwrap { position:sticky; top:calc(env(safe-area-inset-top) + 66px); z-index:15;
+    background:var(--bg); padding-top:4px; }
+
+  /* result / list cards */
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px;
+    padding:13px 14px; margin:0 0 12px; }
+  .card .pid { font-weight:700; font-variant-numeric:tabular-nums; word-break:break-word; }
+  .card .pname { margin-top:2px; }
+  .card .meta { color:var(--mute); font-size:13px; margin-top:6px; word-break:break-word;
+    white-space:pre-wrap; }
+  .tag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:999px;
+    background:#e6f4f1; color:var(--teal); margin-left:8px; vertical-align:middle; font-weight:600; }
+  .tag.type { background:#eef0f3; color:var(--mute); margin-left:0; margin-right:6px; }
+  .tag.spent { background:#fde7e7; color:var(--bad); }
+  .tag.ok { background:#e7f6ec; color:var(--good); }
+
+  /* action row */
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:11px; }
+  .act { flex:0 0 auto; padding:9px 13px; border:1px solid var(--line); border-radius:10px;
+    background:#fff; color:var(--ink); font-size:14px; font-weight:600; }
+  .act:active { opacity:.8; } .act[disabled] { opacity:.55; }
+  .act.pri { border-color:var(--teal); color:var(--teal); }
+  .act.danger { border-color:#e8c4c4; color:var(--bad); }
+  .act.filledgood { background:#e7f6ec; border-color:#bfe4cc; color:var(--good); }
+  .act small { font-weight:500; opacity:.8; }
+
+  /* bottom tab bar */
+  .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex;
+    background:#fff; border-top:1px solid var(--line);
+    padding-bottom:env(safe-area-inset-bottom); }
+  .tabbar.hidden { display:none; }
+  .tab { flex:1; text-align:center; padding:10px 6px; background:none; border:0;
+    color:var(--mute); font-size:12px; font-weight:600; }
+  .tab .ico { display:block; font-size:19px; line-height:1; margin-bottom:3px; }
+  .tab.on { color:var(--teal); }
+
+  /* list rows */
+  .listrow { display:flex; align-items:center; gap:12px; background:var(--card);
+    border:1px solid var(--line); border-radius:14px; padding:14px; margin:0 0 12px; }
+  .listrow .nm { flex:1; font-weight:600; word-break:break-word; }
+  .listrow .ct { color:var(--mute); font-size:13px; } .listrow .chev { color:var(--mute); }
+  .rowhead { display:flex; align-items:center; gap:10px; margin:0 0 12px; }
+  .rowhead h2 { font-size:17px; margin:0; flex:1; word-break:break-word; }
+  .link { background:none; border:0; color:var(--teal); font-weight:600; padding:6px; }
+
+  /* bottom sheet */
+  .sheet { position:fixed; inset:0; z-index:40; display:none; }
+  .sheet.on { display:block; }
+  .sheet .bk { position:absolute; inset:0; background:#0006; }
+  .sheet .pane { position:absolute; left:0; right:0; bottom:0; background:#fff;
+    border-radius:18px 18px 0 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);
+    max-height:76vh; overflow:auto; }
+  .sheet h3 { margin:2px 0 12px; font-size:16px; }
+  .sheetrow { display:flex; align-items:center; gap:10px; width:100%; text-align:left;
+    padding:13px 12px; border:1px solid var(--line); border-radius:12px; background:#fff;
+    margin:0 0 10px; font-size:15px; }
+  .sheetrow .ct { color:var(--mute); font-size:13px; margin-left:auto; }
+  .sheetrow.new { color:var(--teal); font-weight:600; justify-content:center; }
+  .sheet .field { margin:0 0 12px; }
+  .sheet textarea.field { min-height:160px; resize:vertical; font:13px/1.5 ui-monospace,Menlo,monospace; }
+  .sheet .btn { margin:2px 0 8px; }
+  .sheet .btn.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .sheet .btn.danger { background:var(--bad); }
+
+  /* toast */
+  .toast { position:fixed; left:50%; transform:translateX(-50%);
+    bottom:calc(env(safe-area-inset-bottom) + var(--tabh) + 16px); z-index:60;
+    background:#111e; color:#fff; padding:11px 16px; border-radius:999px; font-size:14px;
+    max-width:86vw; text-align:center; opacity:0; transition:opacity .18s; pointer-events:none; }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Lab Registry</h1>
+  <div class="who" id="who"></div>
+</header>
+<main id="main"></main>
+<nav class="tabbar hidden" id="tabbar">
+  <button class="tab" data-tab="search"><span class="ico">🔎</span>Search</button>
+  <button class="tab" data-tab="lists"><span class="ico">≣</span>Lists</button>
+</nav>
+<div class="sheet" id="sheet"><div class="bk" id="sheetbk"></div><div class="pane" id="sheetpane"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================================
+ * Gerdts Lab Registry — mobile companion
+ * Single self-contained file. Reads the SAME Supabase project as the main app;
+ * the publishable key is PUBLIC by design and lab_members RLS gates every row,
+ * so a lab email+password sign-in is required (anon sees zero rows).
+ * Does: search (plasmids, viruses, cell lines, vials, screens), local lists
+ * (device-only, never published), and mark a cell vial spent (reversible).
+ * ==========================================================================*/
+const SUPABASE_URL = 'https://wpjdjpdnduunrefntbai.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_9GoD-XIXdoH24BqeBHRjgg_1XXH4XEQ';
+
+/* ---- Supabase mini-client (auth + REST), generalized from plasmid_search --- */
+const SB = {
+  url: SUPABASE_URL.replace(/\/+$/, ''), key: SUPABASE_KEY,
+  KEY: 'gerdts_mobile_session', session: null,
+  load() { try { this.session = JSON.parse(localStorage.getItem(this.KEY) || 'null'); }
+    catch (e) { this.session = null; } return this.session; },
+  save(s) { this.session = s;
+    try { s ? localStorage.setItem(this.KEY, JSON.stringify(s)) : localStorage.removeItem(this.KEY); }
+    catch (e) { /* Safari private mode: in-memory only */ } },
+  get email() { return (this.session && this.session.user && this.session.user.email) || ''; },
+  signedIn() { return !!(this.session && this.session.access_token); },
+  async authPost(path, body, withBearer) {
+    const headers = { apikey: this.key, 'Content-Type': 'application/json' };
+    if (withBearer && this.session && this.session.access_token)   // /logout needs the user JWT to revoke server-side
+      headers.Authorization = `Bearer ${this.session.access_token}`;
+    const r = await fetch(`${this.url}/auth/v1/${path}`, { method: 'POST',
+      headers, body: JSON.stringify(body) });
+    const t = await r.text(); let d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = { raw: t }; }
+    if (!r.ok) { const m = (d && (d.msg || d.error_description || d.error || d.message)) || `HTTP ${r.status}`;
+      const e = new Error(m); e.status = r.status; throw e; }
+    return d;
+  },
+  adopt(s) { const sess = { access_token: s.access_token, refresh_token: s.refresh_token,
+      expires_at: Date.now() + (Number(s.expires_in || 3600) * 1000),
+      user: s.user || (this.session && this.session.user) || null };
+    this.save(sess); return sess; },
+  async signIn(email, password) {
+    return this.adopt(await this.authPost('token?grant_type=password',
+      { email: String(email).trim(), password: String(password) })); },
+  async refresh() { if (!(this.session && this.session.refresh_token)) throw new Error('no session');
+    return this.adopt(await this.authPost('token?grant_type=refresh_token',
+      { refresh_token: this.session.refresh_token })); },
+  async signOut() { try { await this.authPost('logout', {}, true); } catch (e) { /* going anyway */ } this.save(null); },
+  async rest(method, path, opts) {
+    opts = opts || {};
+    if (this.session && this.session.expires_at && Date.now() > this.session.expires_at - 60000) {
+      try { await this.refresh(); } catch (e) { /* let a 401 decide */ } }
+    const h = { apikey: this.key, 'Content-Type': 'application/json',
+      ...(this.session ? { Authorization: `Bearer ${this.session.access_token}` } : {}), ...(opts.headers || {}) };
+    const init = { method, headers: h };
+    if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
+    const r = await fetch(`${this.url}/${path}`, init);
+    if (r.status === 401 && opts.retry !== false && this.session && this.session.refresh_token) {
+      try { await this.refresh(); return this.rest(method, path, { ...opts, retry: false }); }
+      catch (e) { /* fall through to throw */ } }
+    if (!r.ok) { const t = await r.text(); let d = null; try { d = JSON.parse(t); } catch (e) { /* not json */ }
+      const e = new Error((d && (d.message || d.hint || d.msg)) || t || `HTTP ${r.status}`);
+      e.status = r.status; throw e; }
+    const ct = r.headers.get('content-type') || ''; return ct.indexOf('json') >= 0 ? r.json() : null;
+  },
+};
+
+/* ---- small helpers -------------------------------------------------------- */
+const $ = id => document.getElementById(id);
+const main = $('main'), who = $('who'), tabbar = $('tabbar');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
+  c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const clean = v => (v == null ? '' : String(v)).trim();
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 1900);
+}
+
+/* ---- entity catalogue: real columns confirmed against the live DB ---------- */
+/* search[] = text columns we ilike; select = columns fetched; label built per card. */
+const ENTITIES = {
+  plasmids: {
+    label: 'Plasmids', type: 'plasmid', order: 'plasmid_id', idField: 'plasmid_id',
+    select: 'uid,plasmid_id,plasmid_name,category,backbone,components,description',
+    search: ['plasmid_id', 'plasmid_name', 'components', 'description', 'backbone'],
+    placeholder: 'Search plasmid ID, name, components…',
+    card: r => card({
+      id: r.plasmid_id, tag: r.category,
+      name: r.plasmid_name,
+      meta: [r.backbone, r.components, r.description],
+      snap: { type: 'plasmid', id: r.plasmid_id, label: `${clean(r.plasmid_id)} ${clean(r.plasmid_name)}`.trim(),
+              sub: clean(r.category) || clean(r.backbone) } }),
+  },
+  viruses: {
+    label: 'Viruses', type: 'virus', order: 'virus_id', idField: 'virus_id',
+    select: 'uid,virus_id,plasmid_name,prep_id,status,date,notes',
+    search: ['virus_id', 'plasmid_name', 'prep_id', 'notes', 'status'],
+    placeholder: 'Search virus ID, construct, prep…',
+    card: r => card({
+      id: r.virus_id, tag: r.status,
+      name: r.plasmid_name,
+      meta: [r.prep_id ? 'prep ' + r.prep_id : '', r.date, r.notes],
+      snap: { type: 'virus', id: r.virus_id, label: `${clean(r.virus_id)} ${clean(r.plasmid_name)}`.trim(),
+              sub: clean(r.status) } }),
+  },
+  cell_lines: {
+    label: 'Cell lines', type: 'cell_line', order: 'cells_id', idField: 'cells_id',
+    select: 'uid,cells_id,name,base_line,virus_id,date,notes',
+    search: ['cells_id', 'name', 'base_line', 'notes'],
+    placeholder: 'Search cell line ID, name, parent…',
+    card: r => card({
+      id: r.cells_id, tag: r.base_line,
+      name: r.name,
+      meta: [r.virus_id ? 'virus ' + r.virus_id : '', r.date, r.notes],
+      snap: { type: 'cell_line', id: r.cells_id, label: `${clean(r.cells_id)} ${clean(r.name)}`.trim(),
+              sub: clean(r.base_line) },
+      extra: `<button class="act pri" data-act="vials" data-ref="%REF%">Vials ▸</button>`,
+      _line: r }),
+  },
+  cell_vials: {
+    label: 'Vials', type: 'cell_vial', order: 'cell_vial_id', idField: 'cell_vial_id',
+    select: 'uid,cell_vial_id,cell_line_id,name,date,spent,notes',
+    search: ['cell_vial_id', 'cell_line_id', 'name', 'notes'],
+    placeholder: 'Search vial ID, cell line, name…',
+    card: r => vialCard(r),
+  },
+  screens: {
+    label: 'Screens', type: 'screen', order: 'name', idField: 'uid', browseAll: true,
+    select: 'uid,name,status,campaign_id,cell_pool_id,date_planned,notes',
+    search: ['name', 'status', 'notes'],
+    placeholder: 'Search screens (or leave blank to list all)…',
+    card: r => card({
+      id: r.name, tag: r.status,
+      name: '',
+      meta: [r.campaign_id ? 'campaign ' + r.campaign_id : '', r.cell_pool_id ? 'pool ' + r.cell_pool_id : '',
+             r.date_planned ? 'planned ' + r.date_planned : '', r.notes],
+      snap: { type: 'screen', id: r.uid, label: clean(r.name) || clean(r.uid), sub: clean(r.status) } }),
+  },
+};
+const ENTITY_ORDER = ['plasmids', 'viruses', 'cell_lines', 'cell_vials', 'screens'];
+const TYPE_LABEL = { plasmid:'Plasmid', virus:'Virus', cell_line:'Cell line', cell_vial:'Vial', screen:'Screen' };
+
+/* RENDERED maps a transient dom ref -> the data needed to act on a card
+ * (snapshot for list-add, uid/row for spent). Reset on each render. */
+let RENDERED = {}, refSeq = 0;
+function putRef(obj) { const k = 'r' + (++refSeq); RENDERED[k] = obj; return k; }
+
+/* ---- generic card --------------------------------------------------------- */
+function card(o) {
+  const ref = putRef({ snap: o.snap, line: o._line || null });
+  const meta = (o.meta || []).map(clean).filter(Boolean).join(' · ');
+  const extra = (o.extra || '').replace('%REF%', ref);
+  return `<div class="card">
+    <div class="pid">${esc(o.id) || '—'}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : ''}</div>
+    ${clean(o.name) ? `<div class="pname">${esc(o.name)}</div>` : ''}
+    ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
+    <div class="actions">
+      <button class="act" data-act="add" data-ref="${ref}">＋ List</button>
+      ${extra}
+    </div>
+  </div>`;
+}
+
+/* ---- vial card (carries the spent control) -------------------------------- */
+function vialSub(lineId, spent) { return (lineId ? 'line ' + lineId : '') + (spent ? ' · spent' : ''); }
+function vialCard(r) {
+  const spent = r.spent === true;
+  const ref = putRef({
+    uid: r.uid, spent, lineId: clean(r.cell_line_id),
+    snap: { type: 'cell_vial', id: r.cell_vial_id, label: clean(r.cell_vial_id),
+            sub: vialSub(clean(r.cell_line_id), spent) } });
+  const meta = [r.cell_line_id ? 'line ' + r.cell_line_id : '', r.date, r.notes].map(clean).filter(Boolean).join(' · ');
+  return `<div class="card" id="vialcard-${ref}">
+    <div class="pid">${esc(r.cell_vial_id) || '—'}
+      ${spent ? '<span class="tag spent">spent</span>' : '<span class="tag ok">available</span>'}</div>
+    ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
+    <div class="actions" id="vialact-${ref}">${vialActions(ref)}</div>
+  </div>`;
+}
+function vialActions(ref) {
+  const o = RENDERED[ref]; if (!o) return '';
+  const spent = o.spent === true;
+  return `<button class="act" data-act="add" data-ref="${ref}">＋ List</button>`
+    + (spent
+      ? `<button class="act filledgood" data-act="spent" data-ref="${ref}" data-to="0">Spent ✓ <small>· undo</small></button>`
+      : `<button class="act pri" data-act="spent" data-ref="${ref}" data-to="1">Mark spent</button>`);
+}
+
+/* ---- local lists (device only, never published) --------------------------- */
+const Lists = {
+  KEY: 'gerdts_mobile_lists',
+  read() { try { const d = JSON.parse(localStorage.getItem(this.KEY) || 'null');
+      return (d && Array.isArray(d.lists)) ? d : { version: 1, lists: [] }; }
+    catch (e) { return { version: 1, lists: [] }; } },
+  write(d) { try { localStorage.setItem(this.KEY, JSON.stringify(d)); } catch (e) { toast('Could not save locally'); } },
+  all() { return this.read().lists; },
+  get(id) { return this.all().find(l => l.id === id) || null; },
+  create(name) { const d = this.read();
+    const l = { id: 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: clean(name) || 'Untitled list', created: Date.now(), items: [] };
+    d.lists.unshift(l); this.write(d); return l; },
+  rename(id, name) { const d = this.read(); const l = d.lists.find(x => x.id === id);
+    if (l) { l.name = clean(name) || l.name; this.write(d); } },
+  remove(id) { const d = this.read(); d.lists = d.lists.filter(x => x.id !== id); this.write(d); },
+  add(id, snap) { const d = this.read(); const l = d.lists.find(x => x.id === id); if (!l) return false;
+    const key = snap.type + ':' + snap.id;
+    if (l.items.some(it => (it.type + ':' + it.id) === key)) return 'dup';
+    l.items.push({ type: snap.type, id: snap.id, label: snap.label, sub: snap.sub || '' }); this.write(d); return true; },
+  removeItem(id, type, itemId) { const d = this.read(); const l = d.lists.find(x => x.id === id);
+    if (l) { l.items = l.items.filter(it => !(it.type === type && it.id === itemId)); this.write(d); } },
+};
+
+/* ---- sign-in view --------------------------------------------------------- */
+function signinView(msg) {
+  navSeq++;
+  tabbar.classList.add('hidden');
+  main.innerHTML = `
+    <p class="muted">Sign in with your lab account to search the registry.</p>
+    <input class="field" id="email" type="email" inputmode="email" autocomplete="username"
+      autocapitalize="off" autocorrect="off" placeholder="email">
+    <input class="field" id="pw" type="password" autocomplete="current-password" placeholder="password">
+    <button class="btn" id="go">Sign in</button>
+    <p class="err" id="msg">${msg ? esc(msg) : ''}</p>
+    <p class="hint">No account? Ask Josiah to add you (accounts are created in the Supabase dashboard; sign-up is disabled).</p>`;
+  const go = $('go');
+  go.onclick = async () => {
+    const email = $('email').value, pw = $('pw').value;
+    if (!email || !pw) { $('msg').textContent = 'Enter email and password.'; return; }
+    go.disabled = true; go.textContent = 'Signing in…';
+    try { await SB.signIn(email, pw); route('search'); }
+    catch (e) { go.disabled = false; go.textContent = 'Sign in';
+      const m = String(e.message || e);
+      $('msg').textContent = /invalid login|credential/i.test(m)
+        ? 'Wrong email or password.' : 'Could not sign in: ' + m; }
+  };
+  $('pw').addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+}
+
+function renderWho() {
+  who.innerHTML = SB.signedIn() ? `${esc(SB.email)} · <a href="#" id="out">sign out</a>` : '';
+  const out = $('out');
+  if (out) out.onclick = async e => { e.preventDefault(); await SB.signOut(); route('search'); };
+}
+
+/* ---- search view ---------------------------------------------------------- */
+let curEntity = 'plasmids', timer = null, lastQ = '', curQuery = '', navSeq = 0;
+function searchView() {
+  navSeq++;
+  tabbar.classList.remove('hidden');
+  main.innerHTML = `
+    <div class="searchwrap">
+      <div class="chips" id="chips">${ENTITY_ORDER.map(k =>
+        `<button class="chip${k === curEntity ? ' on' : ''}" data-ent="${k}">${esc(ENTITIES[k].label)}</button>`).join('')}</div>
+      <input class="field" id="q" type="search" inputmode="search" autocapitalize="off"
+        autocorrect="off" autocomplete="off" value="${esc(curQuery)}" placeholder="${esc(ENTITIES[curEntity].placeholder)}">
+    </div>
+    <div id="results"></div>`;
+  $('chips').addEventListener('click', e => {
+    const b = e.target.closest('[data-ent]'); if (!b) return;
+    curEntity = b.dataset.ent;
+    for (const c of $('chips').children) c.classList.toggle('on', c.dataset.ent === curEntity);
+    $('q').placeholder = ENTITIES[curEntity].placeholder;
+    doSearch($('q').value);
+  });
+  const q = $('q');
+  q.addEventListener('input', () => { curQuery = q.value; clearTimeout(timer); timer = setTimeout(() => doSearch(q.value), 250); });
+  doSearch(curQuery);      // restore the prior query on Back / tab-return, or auto-list screens
+  if (!curQuery) q.focus();
+}
+
+function buildSearchUrl(ent, safe) {
+  const table = entTable(ent);
+  if (!safe) {                              // browse-all (screens): archived filter only
+    return `rest/v1/${table}?select=${ent.select}&or=(_archived.is.null,_archived.is.false)&limit=50&order=${ent.order}`;
+  }
+  const pat = encodeURIComponent('*' + safe.replace(/\s+/g, '*') + '*');
+  const ors = ent.search.map(c => `${c}.ilike.${pat}`).join(',');
+  return `rest/v1/${table}?select=${ent.select}&and=(or(${ors}),or(_archived.is.null,_archived.is.false))&limit=50&order=${ent.order}`;
+}
+function entTable(ent) { return Object.keys(ENTITIES).find(k => ENTITIES[k] === ent); }
+
+async function doSearch(raw) {
+  const ent = ENTITIES[curEntity];
+  const results = $('results'); if (!results) return;
+  const safe = String(raw || '').trim().replace(/[^\p{L}\p{N} _\-\/.]/gu, ' ').trim();
+  if (!safe && !ent.browseAll) {
+    results.innerHTML = `<p class="hint">Type to search ${esc(ent.label.toLowerCase())}.</p>`; return;
+  }
+  lastQ = curEntity + '|' + safe;
+  const token = lastQ, myNav = navSeq;
+  RENDERED = {};
+  const url = buildSearchUrl(ent, safe);
+  results.innerHTML = `<p class="hint">Searching…</p>`;
+  try {
+    const rows = await SB.rest('GET', url);
+    if (myNav !== navSeq || token !== lastQ) return;   // navigated away, or a newer keystroke/entity won
+    if (!rows || !rows.length) {
+      results.innerHTML = `<p class="hint">No ${esc(ent.label.toLowerCase())} match${safe ? ` “${esc(raw)}”` : ''}.</p>`; return;
+    }
+    results.innerHTML = `<p class="count">${rows.length}${rows.length === 50 ? '+' : ''} result${rows.length === 1 ? '' : 's'}</p>`
+      + rows.map(ent.card).join('');
+  } catch (e) {
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    results.innerHTML = `<p class="err">Search failed: ${esc(e.message)}</p>`;
+  }
+}
+
+/* ---- a cell line's vials (drill-down, markable) --------------------------- */
+async function vialsForLine(lineRow) {
+  const myNav = ++navSeq;                      // navigating away invalidates a late response
+  tabbar.classList.remove('hidden');
+  // cell_vials.cell_line_id is FK-constrained to cell_lines.cells_id, and uid==cells_id
+  // for every line — but match BOTH ids (sanitized) so a future divergence can't silently
+  // hide a line's vials. safeId strips anything outside the id charset (filter-injection guard).
+  const safeId = v => clean(v).replace(/[^A-Za-z0-9_\-:.]/g, '');
+  const ids = [...new Set([safeId(lineRow.uid), safeId(lineRow.cells_id)].filter(Boolean))];
+  const label = clean(lineRow.name) || clean(lineRow.cells_id) || clean(lineRow.uid);
+  RENDERED = {};
+  main.innerHTML = `
+    <div class="rowhead">
+      <button class="link" data-act="back">‹ Back</button>
+      <h2>Vials · ${esc(label)}</h2>
+    </div>
+    <div id="results"><p class="hint">Loading vials…</p></div>`;
+  $('main').querySelector('[data-act="back"]').onclick = () => searchView();
+  if (!ids.length) { $('results').innerHTML = `<p class="hint">This line has no identifier to match vials.</p>`; return; }
+  const idOr = ids.map(v => `cell_line_id.eq.${encodeURIComponent(v)}`).join(',');
+  const idFilter = ids.length > 1 ? `or(${idOr})` : idOr;
+  const url = `rest/v1/cell_vials?select=${ENTITIES.cell_vials.select}`
+    + `&and=(${idFilter},or(_archived.is.null,_archived.is.false))`
+    + `&order=spent,cell_vial_id&limit=200`;
+  try {
+    const rows = await SB.rest('GET', url);
+    if (myNav !== navSeq) return;               // user left the drill-down while it loaded
+    const results = $('results'); if (!results) return;
+    if (!rows || !rows.length) { results.innerHTML = `<p class="hint">No vials recorded for this line.</p>`; return; }
+    const open = rows.filter(r => r.spent !== true).length;
+    results.innerHTML = `<p class="count" id="vialcount">${rows.length} vial${rows.length === 1 ? '' : 's'} · ${open} available</p>`
+      + rows.map(vialCard).join('');
+  } catch (e) {
+    if (myNav !== navSeq) return;
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    const results = $('results'); if (results) results.innerHTML = `<p class="err">Could not load vials: ${esc(e.message)}</p>`;
+  }
+}
+
+/* ---- mark / unmark spent (reversible single-field write) ------------------ */
+async function toggleSpent(ref, to) {
+  const o = RENDERED[ref]; if (!o || !o.uid) return;
+  const actBox = $('vialact-' + ref);
+  if (actBox) for (const b of actBox.querySelectorAll('button')) b.disabled = true;
+  try {
+    const rows = await SB.rest('PATCH',
+      `rest/v1/cell_vials?uid=eq.${encodeURIComponent(o.uid)}`,
+      { body: { spent: to }, headers: { Prefer: 'return=representation' } });
+    if (!rows || !rows.length) {
+      toast('No change — not permitted or vial not found'); if (actBox) actBox.innerHTML = vialActions(ref); return;
+    }
+    o.spent = rows[0].spent === true;
+    if (o.snap) o.snap.sub = vialSub(o.lineId, o.spent);   // keep the list snapshot in step
+    // refresh this card's id tag + action row in place
+    const cardEl = $('vialcard-' + ref);
+    if (cardEl) { const pid = cardEl.querySelector('.pid');
+      if (pid) { const base = pid.textContent.replace(/\s*(spent|available)\s*$/i, '').trim();
+        pid.innerHTML = esc(base) + (o.spent ? ' <span class="tag spent">spent</span>' : ' <span class="tag ok">available</span>'); } }
+    if (actBox) actBox.innerHTML = vialActions(ref);
+    const vc = $('vialcount');                              // keep the "N available" tally in step (drill-down only)
+    if (vc) { const vials = Object.values(RENDERED).filter(v => v && v.uid);
+      const open = vials.filter(v => v.spent !== true).length;
+      vc.textContent = `${vials.length} vial${vials.length === 1 ? '' : 's'} · ${open} available`; }
+    toast(o.spent ? 'Marked spent' : 'Marked available');
+  } catch (e) {
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    toast('Update failed: ' + (e.message || e)); if (actBox) actBox.innerHTML = vialActions(ref);
+  }
+}
+
+/* ---- lists views ---------------------------------------------------------- */
+function listsView() {
+  navSeq++;
+  tabbar.classList.remove('hidden');
+  const lists = Lists.all();
+  main.innerHTML = `
+    <div class="rowhead"><h2>My lists</h2>
+      <button class="link" data-act="newlist">＋ New</button></div>
+    <p class="hint" style="padding:6px 2px 14px">Lists live only on this device — nothing is published.</p>
+    <div id="listwrap">${lists.length ? lists.map(listRowHTML).join('')
+      : `<p class="hint">No lists yet. Search for something and tap “＋ List”, or make one with ＋ New.</p>`}</div>`;
+  $('main').querySelector('[data-act="newlist"]').onclick = async () => {
+    const nm = await uiPrompt('Name the new list', { placeholder: 'e.g. Tuesday thaw', okLabel: 'Create' });
+    if (!clean(nm)) return;
+    const l = Lists.create(nm); toast('List created'); openList(l.id);
+  };
+  $('listwrap').addEventListener('click', e => {
+    const row = e.target.closest('[data-list]'); if (!row) return; openList(row.dataset.list);
+  });
+}
+function listRowHTML(l) {
+  return `<div class="listrow" data-list="${esc(l.id)}">
+    <div class="nm">${esc(l.name)}<div class="ct">${l.items.length} item${l.items.length === 1 ? '' : 's'}</div></div>
+    <span class="chev">›</span></div>`;
+}
+
+function openList(id) {
+  navSeq++;
+  const l = Lists.get(id); if (!l) { listsView(); return; }
+  main.innerHTML = `
+    <div class="rowhead">
+      <button class="link" data-act="back">‹ Lists</button>
+      <h2>${esc(l.name)}</h2>
+    </div>
+    <div class="actions" style="margin:0 0 14px">
+      <button class="act" data-act="rename">Rename</button>
+      <button class="act" data-act="copy">Copy as text</button>
+      <button class="act danger" data-act="del">Delete list</button>
+    </div>
+    <div id="items">${l.items.length ? l.items.map(itemHTML).join('')
+      : `<p class="hint">This list is empty.</p>`}</div>`;
+  const q = sel => $('main').querySelector(sel);
+  q('[data-act="back"]').onclick = () => listsView();
+  q('[data-act="rename"]').onclick = async () => {
+    const nm = await uiPrompt('Rename list', { value: l.name, okLabel: 'Save' });
+    if (!clean(nm)) return; Lists.rename(id, nm); openList(id);
+  };
+  q('[data-act="del"]').onclick = async () => {
+    if (!await uiConfirm(`Delete “${l.name}”? This only removes the local list.`, { okLabel: 'Delete list', danger: true })) return;
+    Lists.remove(id); listsView(); toast('List deleted');
+  };
+  q('[data-act="copy"]').onclick = async () => {
+    const txt = `${l.name}\n` + l.items.map(it => `- [${TYPE_LABEL[it.type] || it.type}] ${it.label}${it.sub ? ' (' + it.sub + ')' : ''}`).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Copied to clipboard'); }
+    catch (e) { uiText('Copy as text', txt); } };     // fallback: selectable textarea in the sheet
+  $('items').addEventListener('click', e => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    Lists.removeItem(id, b.dataset.type, b.dataset.id); openList(id); toast('Removed');
+  });
+}
+function itemHTML(it) {
+  return `<div class="card">
+    <div class="pid"><span class="tag type">${esc(TYPE_LABEL[it.type] || it.type)}</span>${esc(it.label) || '—'}</div>
+    ${clean(it.sub) ? `<div class="meta">${esc(it.sub)}</div>` : ''}
+    <div class="actions"><button class="act danger" data-rm data-type="${esc(it.type)}" data-id="${esc(it.id)}">Remove</button></div>
+  </div>`;
+}
+
+/* ---- add-to-list bottom sheet --------------------------------------------- */
+function openAddSheet(snap) {
+  const lists = Lists.all();
+  sheetOpen(`
+    <h3>Add “${esc(String(snap.label).slice(0, 60))}” to…</h3>
+    ${lists.map(l => `<button class="sheetrow" data-add="${esc(l.id)}">
+       <span>${esc(l.name)}</span><span class="ct">${l.items.length}</span></button>`).join('')}
+    <button class="sheetrow new" data-newlist>＋ New list…</button>`);
+  const pane = $('sheetpane');
+  pane.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
+    const res = Lists.add(b.dataset.add, snap);
+    closeSheet(); toast(res === 'dup' ? 'Already in that list' : 'Added');
+  });
+  pane.querySelector('[data-newlist]').onclick = async () => {
+    const nm = await uiPrompt('Name the new list', { okLabel: 'Create & add' });
+    if (!clean(nm)) return;
+    const l = Lists.create(nm); Lists.add(l.id, snap); closeSheet(); toast('Added to new list');
+  };
+}
+let sheetDismiss = null;
+function sheetOpen(html, onDismiss) { sheetDismiss = onDismiss || null; $('sheetpane').innerHTML = html; $('sheet').classList.add('on'); }
+function closeSheet() { $('sheet').classList.remove('on'); $('sheetpane').innerHTML = ''; sheetDismiss = null; }
+$('sheetbk').onclick = () => { const f = sheetDismiss; closeSheet(); if (f) f(); };
+
+/* In-app prompt / confirm / text, so the Lists feature never depends on native
+ * prompt()/confirm() (suppressed in some standalone webviews -> dead buttons). */
+function uiPrompt(title, opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    sheetOpen(`<h3>${esc(title)}</h3>
+      <input class="field" id="uiInput" type="text" autocapitalize="off" autocomplete="off"
+        value="${esc(opts.value || '')}" placeholder="${esc(opts.placeholder || '')}">
+      <button class="btn" id="uiOk">${esc(opts.okLabel || 'OK')}</button>
+      <button class="btn ghost" id="uiCancel">Cancel</button>`, () => resolve(null));
+    const fin = v => { closeSheet(); resolve(v); };
+    $('uiOk').onclick = () => fin($('uiInput').value);
+    $('uiCancel').onclick = () => fin(null);
+    const inp = $('uiInput'); setTimeout(() => inp.focus(), 0);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fin(inp.value); } });
+  });
+}
+function uiConfirm(title, opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    sheetOpen(`<h3>${esc(title)}</h3>
+      <button class="btn ${opts.danger ? 'danger' : ''}" id="uiOk">${esc(opts.okLabel || 'OK')}</button>
+      <button class="btn ghost" id="uiCancel">Cancel</button>`, () => resolve(false));
+    $('uiOk').onclick = () => { closeSheet(); resolve(true); };
+    $('uiCancel').onclick = () => { closeSheet(); resolve(false); };
+  });
+}
+function uiText(title, text) {
+  sheetOpen(`<h3>${esc(title)}</h3>
+    <textarea class="field" id="uiTa" readonly>${esc(text)}</textarea>
+    <button class="btn" id="uiCopy">Copy</button>
+    <button class="btn ghost" id="uiClose">Close</button>`);
+  const ta = $('uiTa'); setTimeout(() => { ta.focus(); ta.select(); }, 0);
+  $('uiCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(text); toast('Copied'); closeSheet(); }
+    catch (e) { ta.focus(); ta.select(); toast('Select the text above, then copy'); } };
+  $('uiClose').onclick = closeSheet;
+}
+
+/* ---- global click delegation for card actions ----------------------------- */
+main.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b || !b.dataset.ref) return;
+  const o = RENDERED[b.dataset.ref]; if (!o) return;
+  if (b.dataset.act === 'add' && o.snap) openAddSheet(o.snap);
+  else if (b.dataset.act === 'vials' && o.line) vialsForLine(o.line);
+  else if (b.dataset.act === 'spent') toggleSpent(b.dataset.ref, b.dataset.to === '1');
+});
+
+/* ---- tab bar + router ------------------------------------------------------ */
+let curTab = 'search';
+tabbar.addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]'); if (!b) return; route(b.dataset.tab);
+});
+function route(tab) {
+  clearTimeout(timer);           // drop any pending debounced search before switching view
+  renderWho();
+  if (!SB.signedIn()) { signinView(''); return; }
+  curTab = tab || curTab;
+  for (const t of tabbar.querySelectorAll('.tab')) t.classList.toggle('on', t.dataset.tab === curTab);
+  if (curTab === 'lists') listsView(); else searchView();
+}
+
+/* ---- boot: resume a saved session, refreshing if near expiry -------------- */
+(async function boot() {
+  SB.load();
+  if (SB.signedIn() && SB.session.expires_at && Date.now() > SB.session.expires_at - 60000) {
+    main.innerHTML = `<p class="hint">Signing you back in…</p>`;
+    try { await SB.refresh(); } catch (e) { SB.save(null); }
+  }
+  route('search');
+})();
+</script>
+</body>
+</html>
