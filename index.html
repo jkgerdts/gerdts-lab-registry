@@ -79,6 +79,49 @@
     align-items:stretch; margin:0; }
   .card.row .cardacts .act { white-space:nowrap; text-align:center; padding:8px 11px; font-size:13px; }
 
+  /* expandable detail (#2): tap the card body to reveal description/date/preps */
+  .card.expandable .cardbody { cursor:pointer; }
+  .expmark { margin-top:6px; color:var(--mute); font-size:12px; line-height:1; user-select:none; }
+  .card.expandable .expmark::after { content:'▾ more'; }
+  .card.open.expandable .expmark::after { content:'▴ less'; }
+  .cardmore { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
+  .drow { display:flex; gap:10px; font-size:13px; margin:0 0 6px; }
+  .drow:last-child { margin-bottom:0; }
+  .drow .dk { color:var(--mute); flex:0 0 76px; }
+  .drow .dv { flex:1 1 auto; min-width:0; word-break:break-word; white-space:pre-wrap; }
+  .tag.none { background:#eef0f3; color:var(--mute); }
+
+  /* screen card: a tappable row that opens the plan page (#3) */
+  .screencard { width:100%; text-align:left; background:var(--card); color:inherit;
+    font:inherit; align-items:center; cursor:pointer; }
+  .screencard:active { opacity:.8; }
+  .screencard .chev { flex:0 0 auto; color:var(--mute); font-size:22px; line-height:1; }
+
+  /* HLA allele search (#5) */
+  .allelerow { display:flex; align-items:baseline; gap:10px; width:100%; text-align:left;
+    background:var(--card); border:1px solid var(--line); border-radius:12px;
+    padding:12px 13px; margin:0 0 8px; cursor:pointer; color:inherit; font:inherit; }
+  .allelerow:active { opacity:.8; }
+  .allelerow .al { font-weight:700; font-variant-numeric:tabular-nums; word-break:break-word; }
+  .allelerow .alm { color:var(--mute); font-size:12px; margin-left:auto; white-space:nowrap; }
+  .allelebar { display:flex; align-items:center; gap:8px; background:#e6f4f1; border:1px solid #bfe4cc;
+    border-radius:12px; padding:9px 12px; margin:0 0 12px; font-weight:600; color:var(--teal); }
+  .allelebar .x { margin-left:auto; border:0; background:none; color:var(--teal); font-size:18px;
+    font-weight:700; padding:2px 8px; cursor:pointer; line-height:1; }
+  .grouphead { font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.4px;
+    font-weight:700; margin:18px 2px 10px; }
+
+  /* screen plan page: stacked sections */
+  .card.sect { padding:13px 14px; }
+  .sechead { font-size:12px; color:var(--mute); margin:0 0 10px; text-transform:uppercase;
+    letter-spacing:.4px; font-weight:700; }
+  .submap { font-size:12px; color:var(--mute); margin:13px 0 6px; font-weight:600; }
+  .samp { padding:9px 0; border-top:1px solid var(--line); }
+  .samp:first-child { border-top:0; padding-top:0; }
+  .sampno { font-weight:700; font-variant-numeric:tabular-nums; }
+  .sampmeta { color:var(--mute); font-size:13px; margin-left:8px; }
+  .samptcr { font-size:13px; margin-top:3px; }
+
   /* bottom tab bar */
   .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex;
     background:#fff; border-top:1px solid var(--line);
@@ -208,6 +251,8 @@ const main = $('main'), who = $('who'), tabbar = $('tabbar');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
   c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 const clean = v => (v == null ? '' : String(v)).trim();
+// sanitize a value for a PostgREST filter: keep only id-safe chars (also an injection guard)
+const safeId = v => clean(v).replace(/[^A-Za-z0-9_\-:.]/g, '');
 let toastTimer = null;
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('on');
@@ -222,12 +267,29 @@ const ENTITIES = {
     select: 'uid,plasmid_id,plasmid_name,category,backbone,components,description',
     search: ['plasmid_id', 'plasmid_name', 'components', 'description', 'backbone'],
     placeholder: 'Search plasmid ID, name, components…',
+    // #1: attach each plasmid's preps (newest first) so prep numbers show on the card
+    enrich: async rows => {
+      const ids = [...new Set(rows.map(r => safeId(r.plasmid_id)).filter(Boolean))];
+      if (!ids.length) return;
+      const preps = await SB.rest('GET',
+        `rest/v1/preps?select=prep_id,plasmid_id,prep_date&plasmid_id=in.(${ids.join(',')})`
+        + `&or=(_archived.is.null,_archived.is.false)&order=prep_date.desc.nullslast&limit=1000`);
+      const by = {};
+      (preps || []).forEach(p => { const k = clean(p.plasmid_id); (by[k] = by[k] || []).push(p); });
+      rows.forEach(r => { r._preps = by[clean(r.plasmid_id)] || []; });
+    },
     card: r => card({
       id: r.plasmid_id, tag: r.category,
       name: r.plasmid_name,
-      meta: [r.backbone, r.components, r.description],
+      meta: [prepSummary(r._preps), r.backbone],
+      details: [
+        ['Backbone', r.backbone],
+        ['Components', r.components],
+        ['Description', r.description],
+        ['Preps', prepList(r._preps)],
+      ],
       snap: { type: 'plasmid', id: r.plasmid_id, label: `${clean(r.plasmid_id)} ${clean(r.plasmid_name)}`.trim(),
-              sub: clean(r.category) || clean(r.backbone) } }),
+              sub: [prepSummary(r._preps), clean(r.category) || clean(r.backbone)].filter(Boolean).join(' · ') } }),
   },
   viruses: {
     label: 'Viruses', type: 'virus', order: 'virus_id', idField: 'virus_id',
@@ -237,7 +299,13 @@ const ENTITIES = {
     card: r => card({
       id: r.virus_id, tag: r.status,
       name: r.plasmid_name,
-      meta: [r.prep_id ? 'prep ' + r.prep_id : '', r.date, r.notes],
+      meta: [r.prep_id ? 'prep ' + r.prep_id : '', r.date],
+      details: [
+        ['Construct', r.plasmid_name],
+        ['Prep', r.prep_id],
+        ['Date', r.date],
+        ['Notes', r.notes],
+      ],
       snap: { type: 'virus', id: r.virus_id, label: `${clean(r.virus_id)} ${clean(r.plasmid_name)}`.trim(),
               sub: clean(r.status) } }),
   },
@@ -246,12 +314,34 @@ const ENTITIES = {
     select: 'uid,cells_id,name,base_line,virus_id,date,notes',
     search: ['cells_id', 'name', 'base_line', 'notes'],
     placeholder: 'Search cell line ID, name, parent…',
+    // #4: tally each line's vials (available vs all-spent) so status shows inline, no drill-down needed
+    enrich: async rows => {
+      const ids = [...new Set(rows.flatMap(r => [safeId(r.cells_id), safeId(r.uid)]).filter(Boolean))];
+      if (!ids.length) return;
+      const vials = await SB.rest('GET',
+        `rest/v1/cell_vials?select=cell_line_id,spent&cell_line_id=in.(${ids.join(',')})`
+        + `&or=(_archived.is.null,_archived.is.false)&limit=2000`);
+      const by = {};
+      (vials || []).forEach(v => { const k = clean(v.cell_line_id);
+        if (!by[k]) by[k] = { tot: 0, open: 0 };
+        by[k].tot++; if (v.spent !== true) by[k].open++; });
+      rows.forEach(r => { r._vials = by[clean(r.cells_id)] || by[clean(r.uid)] || { tot: 0, open: 0 }; });
+    },
     card: r => card({
-      id: r.cells_id, tag: r.base_line,
+      id: r.cells_id,
+      badge: vialBadge(r._vials),
+      tag: r.base_line,
       name: r.name,
-      meta: [r.virus_id ? 'virus ' + r.virus_id : '', r.date, r.notes],
+      meta: [r.virus_id ? 'virus ' + r.virus_id : '', r.date],
+      details: [
+        ['Parent', r.base_line],
+        ['Virus', r.virus_id],
+        ['Date', r.date],
+        ['Notes', r.notes],
+        ['Vials', (r._vials && r._vials.tot) ? `${r._vials.open} available of ${r._vials.tot}` : 'none recorded'],
+      ],
       snap: { type: 'cell_line', id: r.cells_id, label: `${clean(r.cells_id)} ${clean(r.name)}`.trim(),
-              sub: clean(r.base_line) },
+              sub: [vialText(r._vials), clean(r.base_line)].filter(Boolean).join(' · ') },
       extra: `<button class="act pri" data-act="vials" data-ref="%REF%">Vials ▸</button>`,
       _line: r }),
   },
@@ -267,15 +357,12 @@ const ENTITIES = {
     select: 'uid,name,status,campaign_id,cell_pool_id,date_planned,notes',
     search: ['name', 'status', 'notes'],
     placeholder: 'Search screens (or leave blank to list all)…',
-    card: r => card({
-      id: r.name, tag: r.status,
-      name: '',
-      meta: [r.campaign_id ? 'campaign ' + r.campaign_id : '', r.cell_pool_id ? 'pool ' + r.cell_pool_id : '',
-             r.date_planned ? 'planned ' + r.date_planned : '', r.notes],
-      snap: { type: 'screen', id: r.uid, label: clean(r.name) || clean(r.uid), sub: clean(r.status) } }),
+    card: r => screenCard(r),   // #3: tap opens the plan page; screens are not list-able
   },
+  // #5: a search MODE, not a table — handled specially in doSearch (no select/card here).
+  hla: { label: '🧬 HLA', placeholder: 'Type an allele — C*, 02:01, DQB1…' },
 };
-const ENTITY_ORDER = ['plasmids', 'viruses', 'cell_lines', 'cell_vials', 'screens'];
+const ENTITY_ORDER = ['hla', 'plasmids', 'viruses', 'cell_lines', 'cell_vials', 'screens'];
 const TYPE_LABEL = { plasmid:'Plasmid', virus:'Virus', cell_line:'Cell line', cell_vial:'Vial', screen:'Screen' };
 
 /* RENDERED maps a transient dom ref -> the data needed to act on a card
@@ -288,17 +375,143 @@ function card(o) {
   const ref = putRef({ snap: o.snap, line: o._line || null });
   const meta = (o.meta || []).map(clean).filter(Boolean).join(' · ');
   const extra = (o.extra || '').replace('%REF%', ref);
-  return `<div class="card row">
-    <div class="cardbody">
-      <div class="pid">${esc(o.id) || '—'}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : ''}</div>
+  const details = buildDetails(o.details);           // #2: expanded key/value rows (empty => not expandable)
+  return `<div class="card row${details ? ' expandable' : ''}" id="card-${ref}">
+    <div class="cardbody"${details ? ` data-exp="${ref}"` : ''}>
+      <div class="pid">${esc(o.id) || '—'}${o.badge || ''}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : ''}</div>
       ${clean(o.name) ? `<div class="pname">${esc(o.name)}</div>` : ''}
       ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
+      ${details ? `<div class="cardmore" id="more-${ref}" hidden>${details}</div><div class="expmark"></div>` : ''}
     </div>
     <div class="cardacts">
       <button class="act" data-act="add" data-ref="${ref}">＋ List</button>
       ${extra}
     </div>
   </div>`;
+}
+
+/* ---- expandable detail + enrichment display helpers (#1/#2/#4) ------------- */
+// key/value rows for the expanded card body; empty-valued rows (and an all-empty
+// set) drop out, so a card with nothing extra to show stays non-expandable.
+function buildDetails(rows) {
+  if (!rows) return '';
+  const items = rows.map(r => [r[0], clean(r[1])]).filter(r => r[1]);
+  if (!items.length) return '';
+  return items.map(([k, v]) =>
+    `<div class="drow"><span class="dk">${esc(k)}</span><span class="dv">${esc(v)}</span></div>`).join('');
+}
+// #1: compact prep line (latest + count) and the full expanded list
+function prepSummary(preps) {
+  if (!preps || !preps.length) return '';
+  const latest = clean(preps[0].prep_id);
+  return preps.length === 1 ? `prep ${latest}` : `${preps.length} preps · latest ${latest}`;
+}
+function prepList(preps) {
+  if (!preps || !preps.length) return '';
+  return preps.map(p => '#' + clean(p.prep_id) + (clean(p.prep_date) ? ' · ' + clean(p.prep_date) : '')).join('\n');
+}
+// #4: glanceable vial status for a cell line (colored badge + plain-text form for list snapshots)
+function vialBadge(v) {
+  if (!v) return '';                                   // vials not loaded (e.g. HLA results) — no badge
+  if (!v.tot) return '<span class="tag none">no vials</span>';
+  return v.open > 0 ? `<span class="tag ok">${v.open} available</span>` : '<span class="tag spent">SPENT</span>';
+}
+function vialText(v) {
+  if (!v || !v.tot) return '';
+  return v.open > 0 ? `${v.open} available` : 'SPENT';
+}
+
+/* ---- screen plan rendering (#3): read the parallel "plan" tables ----------- */
+// Screens don't go in lists (user: "we do not need to make lists of screens").
+// The card is a button that opens a read-only plan page instead of ＋List.
+function screenCard(r) {
+  const ref = putRef({ screen: r });
+  const meta = [r.campaign_id ? 'campaign ' + clean(r.campaign_id) : '',
+                r.date_planned ? 'planned ' + clean(r.date_planned) : ''].filter(Boolean).join(' · ');
+  return `<button class="card row screencard" data-act="screen" data-ref="${ref}">
+    <div class="cardbody">
+      <div class="pid">${esc(clean(r.name) || clean(r.uid)) || '—'}${r.status ? `<span class="tag">${esc(r.status)}</span>` : ''}</div>
+      ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
+    </div>
+    <span class="chev" aria-hidden="true">›</span>
+  </button>`;
+}
+// IMGT label: "a1 / a2" for a class II pair, "a1" for class I (mirrors desktop Plan.alleleLabel).
+function alleleLabel(a1, a2) { a1 = clean(a1); a2 = clean(a2); return a2 ? `${a1} / ${a2}` : (a1 || '—'); }
+// A pool's six rbc slots resolved to alleles, as a given sub-library sees them.
+// subUid '' => the pool's shared map; a sub-library with any slot row of its own
+// uses those (all-or-nothing override), else inherits the shared map. Mirrors Plan.slots.
+function poolSlots(pool, subUid, mhcMap) {
+  const stored = (pool && pool.slots) || [];
+  const own = subUid ? stored.filter(x => x && x.sub_library_id === subUid) : [];
+  const src = own.length ? own : stored.filter(x => x && !x.sub_library_id);
+  return ['1', '2', '3', '4', '5', '6'].map(g => {
+    const s = src.find(x => x && String(x.rbcgroup) === g) || { rbcgroup: g };
+    const pl = s.mhc_plasmid_id ? mhcMap[s.mhc_plasmid_id] : null;
+    return { g, allele: pl ? alleleLabel(pl.allele_1, pl.allele_2) : '' };
+  });
+}
+function rbcTable(slots) {
+  return slots.map(s => `<div class="drow"><span class="dk">rbc ${esc(s.g)}</span>`
+    + `<span class="dv">${s.allele ? esc(s.allele) : '<span class="muted">unassigned</span>'}</span></div>`).join('');
+}
+function renderScreen(screen, pool, samps, mhcMap, subMap, cloneMap) {
+  const sec = (title, body) => `<div class="card sect"><h3 class="sechead">${esc(title)}</h3>${body}</div>`;
+  const cloneNames = ids => (Array.isArray(ids) ? ids : [])
+    .map(id => (cloneMap[id] ? clean(cloneMap[id].clone_name) : clean(id))).filter(Boolean);
+
+  // --- cell pool ---
+  const poolBody = pool
+    ? (buildDetails([['Pool ID', pool.pool_id != null ? String(pool.pool_id) : ''],
+        ['Alias', pool.alias], ['Donor', pool.donor_id], ['Status', pool.status]]) || '<p class="muted">—</p>')
+    : `<p class="muted">${screen.cell_pool_id ? 'Cell pool not found.' : 'No cell pool assigned.'}</p>`;
+
+  // --- sub-libraries (arms carry the rbcgroups each uses; fall back to the plain list) ---
+  const arms = (pool && pool.arms) || [];
+  const subList = arms.length ? arms.map(a => ({ uid: a && a.sub_library_id, groups: a && a.rbcgroups }))
+    : ((pool && pool.sub_library_ids) || []).map(u => ({ uid: u, groups: null }));
+  const subBody = subList.filter(x => x.uid).length
+    ? subList.filter(x => x.uid).map(x => {
+        const s = subMap[x.uid];
+        const nm = s ? clean(s.name) : clean(x.uid);
+        const cass = s && clean(s.cassette) ? ' · ' + clean(s.cassette) : '';
+        const grp = Array.isArray(x.groups) && x.groups.length ? ' · rbc ' + x.groups.join(',') : '';
+        return `<div class="drow"><span class="dv">${esc(nm)}${esc(cass)}${esc(grp)}</span></div>`;
+      }).join('')
+    : '<p class="muted">No sub-libraries listed.</p>';
+
+  // --- HLA-barcode pairing: the shared rbc→allele map, plus any per-sub-library override ---
+  let hlaBody;
+  if (!pool) hlaBody = '<p class="muted">No cell pool assigned.</p>';
+  else {
+    hlaBody = rbcTable(poolSlots(pool, '', mhcMap));
+    const overSubs = [...new Set(((pool.slots) || []).map(x => x && x.sub_library_id).filter(Boolean))];
+    overSubs.forEach(u => {
+      const nm = subMap[u] ? clean(subMap[u].name) : clean(u);
+      hlaBody += `<p class="submap">${esc(nm)} — own map</p>` + rbcTable(poolSlots(pool, u, mhcMap));
+    });
+  }
+
+  // --- samples & their TCRs (run tables may be empty / pre-migration: select=* + fallbacks) ---
+  let sampBody;
+  if (samps.length) {
+    sampBody = samps.map(s => {
+      const no = (s.sample_no != null && s.sample_no !== '') ? '#' + s.sample_no : (clean(s.sample_name) || '—');
+      const sub = [clean(s.selection) || clean(s.role), clean(s.state) || clean(s.status)].filter(Boolean).join(' · ');
+      const tcrs = cloneNames(s.tcr_clone_ids);
+      return `<div class="samp"><span class="sampno">${esc(no)}</span>`
+        + (sub ? `<span class="sampmeta">${esc(sub)}</span>` : '')
+        + (tcrs.length ? `<div class="samptcr">TCR: ${esc(tcrs.join(', '))}</div>` : '')
+        + `</div>`;
+    }).join('');
+  } else {
+    const planned = cloneNames(screen.clone_ids);
+    sampBody = '<p class="muted">No samples recorded yet.</p>'
+      + (planned.length ? `<div class="drow"><span class="dk">Planned</span><span class="dv">${esc(planned.join(', '))}</span></div>` : '');
+  }
+
+  return sec('Cell pool', poolBody) + sec('Sub-libraries', subBody)
+    + sec('HLA-barcode pairing', hlaBody) + sec('Samples & TCRs', sampBody);
 }
 
 /* ---- vial card (carries the spent control) -------------------------------- */
@@ -441,6 +654,7 @@ function buildSearchUrl(ent, safe) {
 function entTable(ent) { return Object.keys(ENTITIES).find(k => ENTITIES[k] === ent); }
 
 async function doSearch(raw) {
+  if (curEntity === 'hla') return doHlaSuggest(raw);   // #5: HLA is a search mode, not a table
   const ent = ENTITIES[curEntity];
   const results = $('results'); if (!results) return;
   const safe = String(raw || '').trim().replace(/[^\p{L}\p{N} _\-\/.*:]/gu, ' ').trim();
@@ -458,11 +672,142 @@ async function doSearch(raw) {
     if (!rows || !rows.length) {
       results.innerHTML = `<p class="hint">No ${esc(ent.label.toLowerCase())} match${safe ? ` “${esc(raw)}”` : ''}.</p>`; return;
     }
+    if (ent.enrich) {                                 // #1/#4: attach related data (preps, vial tallies) before render
+      try { await ent.enrich(rows); } catch (e) { /* best-effort: cards still render without the extra */ }
+      if (myNav !== navSeq || token !== lastQ) return;   // a newer search won while we enriched
+    }
     results.innerHTML = `<p class="count">${rows.length}${rows.length === 50 ? '+' : ''} result${rows.length === 1 ? '' : 's'}</p>`
       + rows.map(ent.card).join('');
   } catch (e) {
     if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
     results.innerHTML = `<p class="err">Search failed: ${esc(e.message)}</p>`;
+  }
+}
+
+/* ---- HLA allele search (#5): autocomplete alleles, filter tagged reagents -- */
+let HLA = null, curAllele = null;
+
+// Build (once) the allele index: the vocabulary + which reagents each allele tags.
+// Two sources, unioned: (1) the structured MHC panel — mhc_plasmids.allele_1/2 and the
+// viruses/lines reached through mhc_virus (works today); (2) free-text IMGT tags on
+// plasmids/viruses/cell_lines (the mhc_allele_1/2 columns from allele_mhc2_store.sql).
+// Source (2) 400s until that SQL is applied, so each of those reads is best-effort (soft()).
+async function loadAlleleIndex() {
+  if (HLA) return HLA;
+  const arch = '&or=(_archived.is.null,_archived.is.false)';
+  // free-text rows have EITHER mhc_allele_1 or mhc_allele_2 set (monomers may tag only the beta chain)
+  const tagF = '&and=(or(mhc_allele_1.not.is.null,mhc_allele_2.not.is.null),or(_archived.is.null,_archived.is.false))';
+  const soft = url => SB.rest('GET', url).catch(() => []);     // missing column/table => skip
+  const [mhcs, mvs, pTag, vTag, cTag] = await Promise.all([
+    SB.rest('GET', `rest/v1/mhc_plasmids?select=uid,allele_1,allele_2,mhc_class,plasmid_id${arch}&limit=4000`),
+    soft(`rest/v1/mhc_virus?select=mhc_plasmid_id,virus_id${arch}&limit=4000`),
+    soft(`rest/v1/plasmids?select=plasmid_id,mhc_allele_1,mhc_allele_2${tagF}&limit=4000`),
+    soft(`rest/v1/viruses?select=virus_id,mhc_allele_1,mhc_allele_2${tagF}&limit=4000`),
+    soft(`rest/v1/cell_lines?select=cells_id,mhc_allele_1,mhc_allele_2${tagF}&limit=4000`),
+  ]);
+  const map = new Map();
+  const ent = (a, cls) => { a = clean(a); if (!a) return null;
+    if (!map.has(a)) map.set(a, { allele: a, cls: '', plasmidIds: new Set(), virusIds: new Set(), cellsIds: new Set(), constructs: new Set() });
+    const e = map.get(a); if (!e.cls && cls) e.cls = cls; return e; };
+  // (1) structured MHC panel
+  (mhcs || []).forEach(m => {
+    const cls = clean(m.mhc_class) || (clean(m.allele_2) ? 'II' : 'I');
+    [m.allele_1, m.allele_2].forEach(a => { const e = ent(a, cls);
+      if (e) { e.constructs.add(m.uid); if (clean(m.plasmid_id)) e.plasmidIds.add(clean(m.plasmid_id)); } });
+  });
+  const mhcVirus = new Map();                                   // mhc_plasmid uid -> Set(virus_id)
+  (mvs || []).forEach(v => { const k = clean(v.mhc_plasmid_id), vid = clean(v.virus_id);
+    if (!k || !vid) return; if (!mhcVirus.has(k)) mhcVirus.set(k, new Set()); mhcVirus.get(k).add(vid); });
+  map.forEach(e => e.constructs.forEach(u => { const vs = mhcVirus.get(u); if (vs) vs.forEach(x => e.virusIds.add(x)); }));
+  // (2) free-text IMGT tags on the reagent tables (present once the SQL is applied)
+  const tag = (rows, idf, bucket) => (rows || []).forEach(r => { const id = clean(r[idf]); if (!id) return;
+    [r.mhc_allele_1, r.mhc_allele_2].forEach(a => { const e = ent(a); if (e) e[bucket].add(id); }); });
+  tag(pTag, 'plasmid_id', 'plasmidIds');
+  tag(vTag, 'virus_id', 'virusIds');
+  tag(cTag, 'cells_id', 'cellsIds');
+
+  const alleles = [...map.values()]
+    .sort((a, b) => a.allele.localeCompare(b.allele, undefined, { numeric: true, sensitivity: 'base' }));
+  HLA = { map, alleles };
+  return HLA;
+}
+
+// Autocomplete: show the alleles whose IMGT name contains what was typed.
+async function doHlaSuggest(raw) {
+  curAllele = null;
+  const results = $('results'); if (!results) return;
+  const q = String(raw || '').trim();
+  results.innerHTML = `<p class="hint">Loading alleles…</p>`;
+  let idx;
+  try { idx = await loadAlleleIndex(); }
+  catch (e) {
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    results.innerHTML = `<p class="err">Could not load alleles: ${esc(e.message)}</p>`; return;
+  }
+  const box = $('q'); if (box && box.value.trim() !== q) return;    // a newer keystroke won
+  if (!$('results')) return;
+  if (!q) { results.innerHTML = `<p class="hint">Type an allele to filter reagents — e.g. <b>C*</b>, <b>02:01</b>, <b>DQB1</b>.</p>`; return; }
+  const needle = q.toLowerCase();
+  const hits = idx.alleles.filter(a => a.allele.toLowerCase().includes(needle));
+  if (!hits.length) { results.innerHTML = `<p class="hint">No alleles match “${esc(q)}”.</p>`; return; }
+  const n = e => e.plasmidIds.size + e.virusIds.size + e.cellsIds.size;
+  results.innerHTML = `<p class="count">${hits.length} allele${hits.length === 1 ? '' : 's'}</p>`
+    + hits.map(e => `<button class="allelerow" data-act="allele" data-allele="${esc(e.allele)}">
+        <span class="al">${esc(e.allele)}</span>
+        <span class="alm">${e.cls ? 'class ' + esc(e.cls) + ' · ' : ''}${n(e)} item${n(e) === 1 ? '' : 's'}</span>
+      </button>`).join('');
+}
+function pickAllele(allele) { const q = $('q'); if (q) q.value = allele; doHlaReagents(allele); }
+function clearAllele() { curAllele = null; const q = $('q'); if (q) { q.value = ''; q.focus(); } doHlaSuggest(''); }
+
+// Show the reagents tagged with a chosen allele, grouped by type.
+async function doHlaReagents(allele) {
+  curAllele = allele;
+  const results = $('results'); if (!results) return;
+  const myNav = navSeq;
+  RENDERED = {};
+  const bar = `<div class="allelebar"><span>Tagged with ${esc(allele)}</span>`
+    + `<button class="x" data-act="clearallele" aria-label="Clear allele filter">✕</button></div>`;
+  results.innerHTML = bar + `<p class="hint">Finding reagents…</p>`;
+  let idx;
+  try { idx = await loadAlleleIndex(); }
+  catch (e) {
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    if (myNav === navSeq && $('results')) $('results').innerHTML = bar + `<p class="err">Could not load: ${esc(e.message)}</p>`; return;
+  }
+  if (myNav !== navSeq) return;
+  const e = idx.map.get(allele);
+  if (!e) { results.innerHTML = bar + `<p class="hint">Nothing tagged with ${esc(allele)}.</p>`; return; }
+  const inList = set => [...set].map(safeId).filter(Boolean).join(',');
+  const arch = '&or=(_archived.is.null,_archived.is.false)';
+  const pIds = inList(e.plasmidIds), vIds = inList(e.virusIds), cIds = inList(e.cellsIds);
+  const get = url => SB.rest('GET', url).catch(() => []);
+  const pUrl = pIds ? `rest/v1/plasmids?select=${ENTITIES.plasmids.select}&plasmid_id=in.(${pIds})${arch}&limit=200` : '';
+  const vUrl = vIds ? `rest/v1/viruses?select=${ENTITIES.viruses.select}&virus_id=in.(${vIds})${arch}&limit=200` : '';
+  let cUrl = '';
+  if (vIds && cIds) cUrl = `rest/v1/cell_lines?select=${ENTITIES.cell_lines.select}&and=(or(virus_id.in.(${vIds}),cells_id.in.(${cIds})),or(_archived.is.null,_archived.is.false))&limit=200`;
+  else if (vIds) cUrl = `rest/v1/cell_lines?select=${ENTITIES.cell_lines.select}&virus_id=in.(${vIds})${arch}&limit=200`;
+  else if (cIds) cUrl = `rest/v1/cell_lines?select=${ENTITIES.cell_lines.select}&cells_id=in.(${cIds})${arch}&limit=200`;
+  try {
+    const [plasmids, viruses, lines] = await Promise.all([
+      pUrl ? get(pUrl) : [], vUrl ? get(vUrl) : [], cUrl ? get(cUrl) : [],
+    ]);
+    if (myNav !== navSeq) return;
+    // enrich for cards consistent with normal search (preps / vial status), best-effort
+    try { if (plasmids.length && ENTITIES.plasmids.enrich) await ENTITIES.plasmids.enrich(plasmids); } catch (x) { /* skip */ }
+    try { if (lines.length && ENTITIES.cell_lines.enrich) await ENTITIES.cell_lines.enrich(lines); } catch (x) { /* skip */ }
+    if (myNav !== navSeq) return;
+    const group = (label, rows, en) => (rows && rows.length)
+      ? `<p class="grouphead">${label} · ${rows.length}</p>` + rows.map(en.card).join('') : '';
+    const body = group('Plasmids', plasmids, ENTITIES.plasmids)
+      + group('Viruses', viruses, ENTITIES.viruses)
+      + group('Cell lines', lines, ENTITIES.cell_lines);
+    if (!$('results')) return;
+    $('results').innerHTML = bar + (body || `<p class="hint">Nothing tagged with ${esc(allele)} yet.</p>`);
+  } catch (err) {
+    if (myNav !== navSeq) return;
+    if (err.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    if ($('results')) $('results').innerHTML = bar + `<p class="err">Could not load reagents: ${esc(err.message)}</p>`;
   }
 }
 
@@ -472,8 +817,7 @@ async function vialsForLine(lineRow) {
   tabbar.classList.remove('hidden');
   // cell_vials.cell_line_id is FK-constrained to cell_lines.cells_id, and uid==cells_id
   // for every line — but match BOTH ids (sanitized) so a future divergence can't silently
-  // hide a line's vials. safeId strips anything outside the id charset (filter-injection guard).
-  const safeId = v => clean(v).replace(/[^A-Za-z0-9_\-:.]/g, '');
+  // hide a line's vials. safeId (module-level) strips anything outside the id charset.
   const ids = [...new Set([safeId(lineRow.uid), safeId(lineRow.cells_id)].filter(Boolean))];
   const label = clean(lineRow.name) || clean(lineRow.cells_id) || clean(lineRow.uid);
   RENDERED = {};
@@ -502,6 +846,61 @@ async function vialsForLine(lineRow) {
     if (myNav !== navSeq) return;
     if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
     const results = $('results'); if (results) results.innerHTML = `<p class="err">Could not load vials: ${esc(e.message)}</p>`;
+  }
+}
+
+/* ---- a screen's plan page (#3): cell pool, sub-libraries, HLA map, samples - */
+async function screenDetail(scr) {
+  const myNav = ++navSeq;
+  tabbar.classList.remove('hidden');
+  RENDERED = {};
+  const title = clean(scr.name) || clean(scr.uid);
+  main.innerHTML = `
+    <div class="rowhead">
+      <button class="link" data-act="back">‹ Back</button>
+      <h2>${esc(title)}</h2>
+    </div>
+    <div id="screenbody"><p class="hint">Loading plan…</p></div>`;
+  $('main').querySelector('[data-act="back"]').onclick = () => searchView();
+  const uid = safeId(scr.uid), poolId = safeId(scr.cell_pool_id);
+  const enc = encodeURIComponent;
+  try {
+    // phase 1: the screen (for clone_ids/line_ids), its cell pool, and its samples — in parallel
+    const [scrRows, poolRows, samples] = await Promise.all([
+      SB.rest('GET', `rest/v1/screens?uid=eq.${enc(uid)}&select=uid,name,status,campaign_id,cell_pool_id,date_planned,notes,clone_ids,line_ids&limit=1`),
+      poolId ? SB.rest('GET', `rest/v1/cell_pools?uid=eq.${enc(poolId)}&select=uid,pool_id,alias,donor_id,status,qc,notes,slots,arms,sub_library_ids&limit=1`) : Promise.resolve([]),
+      SB.rest('GET', `rest/v1/samples?screen_id=eq.${enc(uid)}&select=*&order=sample_no.asc.nullslast&limit=500`).catch(() => []),
+    ]);
+    if (myNav !== navSeq) return;
+    const screen = (scrRows && scrRows[0]) || scr;
+    const pool = (poolRows && poolRows[0]) || null;
+    const samps = samples || [];
+    // collect the ids to resolve (sanitized for the in.() filter)
+    const slots = (pool && pool.slots) || [];
+    const mhcIds = [...new Set(slots.map(s => s && safeId(s.mhc_plasmid_id)).filter(Boolean))];
+    const subIds = [...new Set([
+      ...((pool && pool.arms) || []).map(a => a && safeId(a.sub_library_id)),
+      ...((pool && pool.sub_library_ids) || []).map(safeId),
+      ...slots.map(s => s && safeId(s.sub_library_id)),
+    ].filter(Boolean))];
+    const cloneIds = [...new Set([
+      ...samps.flatMap(s => (Array.isArray(s.tcr_clone_ids) ? s.tcr_clone_ids : [])).map(safeId),
+      ...((Array.isArray(screen.clone_ids) ? screen.clone_ids : [])).map(safeId),
+    ].filter(Boolean))];
+    // phase 2: resolve alleles, sub-library names, clone names (best-effort per section)
+    const [mhcs, subs, clones] = await Promise.all([
+      mhcIds.length ? SB.rest('GET', `rest/v1/mhc_plasmids?uid=in.(${mhcIds.join(',')})&select=uid,allele_1,allele_2,mhc_class,plasmid_name`).catch(() => []) : [],
+      subIds.length ? SB.rest('GET', `rest/v1/sub_libraries?uid=in.(${subIds.join(',')})&select=uid,name,cassette,complexity,tissue`).catch(() => []) : [],
+      cloneIds.length ? SB.rest('GET', `rest/v1/tcr_clones?uid=in.(${cloneIds.join(',')})&select=uid,clone_name,restriction`).catch(() => []) : [],
+    ]);
+    if (myNav !== navSeq) return;
+    const toMap = rows => Object.fromEntries((rows || []).map(x => [x.uid, x]));
+    const body = $('screenbody'); if (!body) return;
+    body.innerHTML = renderScreen(screen, pool, samps, toMap(mhcs), toMap(subs), toMap(clones));
+  } catch (e) {
+    if (myNav !== navSeq) return;
+    if (e.status === 401) { SB.save(null); renderWho(); signinView('Session expired — sign in again.'); return; }
+    const body = $('screenbody'); if (body) body.innerHTML = `<p class="err">Could not load the screen plan: ${esc(e.message)}</p>`;
   }
 }
 
@@ -679,11 +1078,22 @@ function uiText(title, text) {
 
 /* ---- global click delegation for card actions ----------------------------- */
 main.addEventListener('click', e => {
-  const b = e.target.closest('[data-act]'); if (!b || !b.dataset.ref) return;
+  const exp = e.target.closest('[data-exp]');        // #2: tap the card body to expand/collapse in place
+  if (exp && !e.target.closest('[data-act]')) {
+    const ref = exp.dataset.exp, more = $('more-' + ref), cardEl = $('card-' + ref);
+    if (more) { more.hidden = !more.hidden; if (cardEl) cardEl.classList.toggle('open', !more.hidden); }
+    return;
+  }
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'allele') { pickAllele(b.dataset.allele); return; }   // #5: allele actions carry no ref
+  if (act === 'clearallele') { clearAllele(); return; }
+  if (!b.dataset.ref) return;
   const o = RENDERED[b.dataset.ref]; if (!o) return;
-  if (b.dataset.act === 'add' && o.snap) openAddSheet(o.snap);
-  else if (b.dataset.act === 'vials' && o.line) vialsForLine(o.line);
-  else if (b.dataset.act === 'spent') toggleSpent(b.dataset.ref, b.dataset.to === '1');
+  if (act === 'add' && o.snap) openAddSheet(o.snap);
+  else if (act === 'vials' && o.line) vialsForLine(o.line);
+  else if (act === 'screen' && o.screen) screenDetail(o.screen);
+  else if (act === 'spent') toggleSpent(b.dataset.ref, b.dataset.to === '1');
 });
 
 /* ---- tab bar + router ------------------------------------------------------ */
