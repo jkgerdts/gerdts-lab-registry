@@ -72,6 +72,13 @@
   .act.filledgood { background:#e7f6ec; border-color:#bfe4cc; color:var(--good); }
   .act small { font-weight:500; opacity:.8; }
 
+  /* compact result row: text on the left, action buttons stacked on the right */
+  .card.row { display:flex; align-items:flex-start; gap:10px; padding:11px 12px; margin:0 0 10px; }
+  .card.row .cardbody { flex:1 1 auto; min-width:0; }
+  .card.row .cardacts { flex:0 0 auto; display:flex; flex-direction:column; gap:6px;
+    align-items:stretch; margin:0; }
+  .card.row .cardacts .act { white-space:nowrap; text-align:center; padding:8px 11px; font-size:13px; }
+
   /* bottom tab bar */
   .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex;
     background:#fff; border-top:1px solid var(--line);
@@ -281,11 +288,13 @@ function card(o) {
   const ref = putRef({ snap: o.snap, line: o._line || null });
   const meta = (o.meta || []).map(clean).filter(Boolean).join(' · ');
   const extra = (o.extra || '').replace('%REF%', ref);
-  return `<div class="card">
-    <div class="pid">${esc(o.id) || '—'}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : ''}</div>
-    ${clean(o.name) ? `<div class="pname">${esc(o.name)}</div>` : ''}
-    ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
-    <div class="actions">
+  return `<div class="card row">
+    <div class="cardbody">
+      <div class="pid">${esc(o.id) || '—'}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : ''}</div>
+      ${clean(o.name) ? `<div class="pname">${esc(o.name)}</div>` : ''}
+      ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
+    </div>
+    <div class="cardacts">
       <button class="act" data-act="add" data-ref="${ref}">＋ List</button>
       ${extra}
     </div>
@@ -301,11 +310,13 @@ function vialCard(r) {
     snap: { type: 'cell_vial', id: r.cell_vial_id, label: clean(r.cell_vial_id),
             sub: vialSub(clean(r.cell_line_id), spent) } });
   const meta = [r.cell_line_id ? 'line ' + r.cell_line_id : '', r.date, r.notes].map(clean).filter(Boolean).join(' · ');
-  return `<div class="card" id="vialcard-${ref}">
-    <div class="pid">${esc(r.cell_vial_id) || '—'}
-      ${spent ? '<span class="tag spent">spent</span>' : '<span class="tag ok">available</span>'}</div>
-    ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
-    <div class="actions" id="vialact-${ref}">${vialActions(ref)}</div>
+  return `<div class="card row" id="vialcard-${ref}">
+    <div class="cardbody">
+      <div class="pid">${esc(r.cell_vial_id) || '—'}
+        ${spent ? '<span class="tag spent">spent</span>' : '<span class="tag ok">available</span>'}</div>
+      ${meta ? `<div class="meta">${esc(meta.slice(0, 260))}</div>` : ''}
+    </div>
+    <div class="cardacts" id="vialact-${ref}">${vialActions(ref)}</div>
   </div>`;
 }
 function vialActions(ref) {
@@ -339,6 +350,14 @@ const Lists = {
     l.items.push({ type: snap.type, id: snap.id, label: snap.label, sub: snap.sub || '' }); this.write(d); return true; },
   removeItem(id, type, itemId) { const d = this.read(); const l = d.lists.find(x => x.id === id);
     if (l) { l.items = l.items.filter(it => !(it.type === type && it.id === itemId)); this.write(d); } },
+  move(id, idx, dir) { const d = this.read(); const l = d.lists.find(x => x.id === id); if (!l) return;
+    const j = idx + (dir === 'up' ? -1 : 1);
+    if (j < 0 || j >= l.items.length) return;                 // already at an end
+    const t = l.items[idx]; l.items[idx] = l.items[j]; l.items[j] = t; this.write(d); },
+  sortById(id) { const d = this.read(); const l = d.lists.find(x => x.id === id); if (!l) return;
+    // natural order on the record ID (p12 < p100); mirrors date created for most tables
+    l.items.sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true, sensitivity: 'base' }));
+    this.write(d); },
 };
 
 /* ---- sign-in view --------------------------------------------------------- */
@@ -399,13 +418,24 @@ function searchView() {
   if (!curQuery) q.focus();
 }
 
+/* search-term escaping so every character the user typed matches LITERALLY.
+ * reEsc neutralizes POSIX-regex metachars (so * and : in HLA names — A*02:01 —
+ * are literal, not wildcards); urlEnc then also percent-encodes the chars that
+ * are structural to PostgREST's filter grammar but that encodeURIComponent
+ * leaves raw ( ) * ! ' — otherwise a query like "GFP (EGFP)" would 400. */
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const urlEnc = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+
 function buildSearchUrl(ent, safe) {
   const table = entTable(ent);
   if (!safe) {                              // browse-all (screens): archived filter only
     return `rest/v1/${table}?select=${ent.select}&or=(_archived.is.null,_archived.is.false)&limit=50&order=${ent.order}`;
   }
-  const pat = encodeURIComponent('*' + safe.replace(/\s+/g, '*') + '*');
-  const ors = ent.search.map(c => `${c}.ilike.${pat}`).join(',');
+  // imatch = POSIX regex, case-insensitive. Escaped tokens joined by ".*" so a
+  // multi-word query still matches across the field while * and : stay literal.
+  const rx = safe.split(/\s+/).filter(Boolean).map(reEsc).join('.*');
+  const pat = urlEnc(rx);
+  const ors = ent.search.map(c => `${c}.imatch.${pat}`).join(',');
   return `rest/v1/${table}?select=${ent.select}&and=(or(${ors}),or(_archived.is.null,_archived.is.false))&limit=50&order=${ent.order}`;
 }
 function entTable(ent) { return Object.keys(ENTITIES).find(k => ENTITIES[k] === ent); }
@@ -413,7 +443,7 @@ function entTable(ent) { return Object.keys(ENTITIES).find(k => ENTITIES[k] === 
 async function doSearch(raw) {
   const ent = ENTITIES[curEntity];
   const results = $('results'); if (!results) return;
-  const safe = String(raw || '').trim().replace(/[^\p{L}\p{N} _\-\/.]/gu, ' ').trim();
+  const safe = String(raw || '').trim().replace(/[^\p{L}\p{N} _\-\/.*:]/gu, ' ').trim();
   if (!safe && !ent.browseAll) {
     results.innerHTML = `<p class="hint">Type to search ${esc(ent.label.toLowerCase())}.</p>`; return;
   }
@@ -543,9 +573,10 @@ function openList(id) {
     <div class="actions" style="margin:0 0 14px">
       <button class="act" data-act="rename">Rename</button>
       <button class="act" data-act="copy">Copy as text</button>
+      ${l.items.length > 1 ? `<button class="act" data-act="sort">Sort by ID</button>` : ''}
       <button class="act danger" data-act="del">Delete list</button>
     </div>
-    <div id="items">${l.items.length ? l.items.map(itemHTML).join('')
+    <div id="items">${l.items.length ? l.items.map((it, i) => itemHTML(it, i, l.items.length)).join('')
       : `<p class="hint">This list is empty.</p>`}</div>`;
   const q = sel => $('main').querySelector(sel);
   q('[data-act="back"]').onclick = () => listsView();
@@ -561,16 +592,25 @@ function openList(id) {
     const txt = `${l.name}\n` + l.items.map(it => `- [${TYPE_LABEL[it.type] || it.type}] ${it.label}${it.sub ? ' (' + it.sub + ')' : ''}`).join('\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied to clipboard'); }
     catch (e) { uiText('Copy as text', txt); } };     // fallback: selectable textarea in the sheet
+  const sortBtn = q('[data-act="sort"]');
+  if (sortBtn) sortBtn.onclick = () => { Lists.sortById(id); openList(id); toast('Sorted by ID'); };
   $('items').addEventListener('click', e => {
+    const mv = e.target.closest('[data-mv]');
+    if (mv) { if (mv.disabled) return; Lists.move(id, Number(mv.dataset.i), mv.dataset.mv); openList(id); return; }
     const b = e.target.closest('[data-rm]'); if (!b) return;
     Lists.removeItem(id, b.dataset.type, b.dataset.id); openList(id); toast('Removed');
   });
 }
-function itemHTML(it) {
+function itemHTML(it, i, n) {
+  const up = i > 0, down = i < n - 1;
   return `<div class="card">
     <div class="pid"><span class="tag type">${esc(TYPE_LABEL[it.type] || it.type)}</span>${esc(it.label) || '—'}</div>
     ${clean(it.sub) ? `<div class="meta">${esc(it.sub)}</div>` : ''}
-    <div class="actions"><button class="act danger" data-rm data-type="${esc(it.type)}" data-id="${esc(it.id)}">Remove</button></div>
+    <div class="actions">
+      <button class="act" data-mv="up" data-i="${i}"${up ? '' : ' disabled'} aria-label="Move up">↑</button>
+      <button class="act" data-mv="down" data-i="${i}"${down ? '' : ' disabled'} aria-label="Move down">↓</button>
+      <button class="act danger" data-rm data-type="${esc(it.type)}" data-id="${esc(it.id)}">Remove</button>
+    </div>
   </div>`;
 }
 
